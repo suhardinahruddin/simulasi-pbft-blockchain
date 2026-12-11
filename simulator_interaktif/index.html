@@ -1,0 +1,942 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Simulator PBFT 10 Node</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+/* Rencana: panel kerja bergaya lembar kendali; kiri jaringan 10 node, kanan narasi dan aksi, bawah rantai, tabel, log. */
+:root{
+  --bg:#f3f5f8;--panel:#ffffff;--ink:#16202e;--mute:#566274;--line:#dbe1ea;--line2:#b9c3d1;
+  --accent:#2457d6;--accent-t:#e4ecfd;
+  --good:#1a7f4b;--good-t:#dff3e8;--warn:#9a5b00;--warn-t:#fcefd3;--bad:#c4302b;--bad-t:#fbe3e1;--bad-t2:#f4b8b4;--off-t:#e6e9ee;
+  --pp:#7a3db8;--pr:#2457d6;--co:#1a7f4b;--vc:#c27a00;--au:#566274;
+  --sans:"IBM Plex Sans",system-ui,-apple-system,"Segoe UI",sans-serif;--mono:"IBM Plex Mono",ui-monospace,Consolas,monospace;
+  color-scheme:light;
+}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){
+  --bg:#0f141b;--panel:#171e28;--ink:#e6ebf2;--mute:#9aa6b8;--line:#2a3442;--line2:#415065;
+  --accent:#7aa2ff;--accent-t:#1c2a4a;
+  --good:#52c58a;--good-t:#16352a;--warn:#e3a647;--warn-t:#3a2c10;--bad:#ff7b72;--bad-t:#3b1d1d;--bad-t2:#6b2a28;--off-t:#222b37;
+  --pp:#b88af0;--pr:#7aa2ff;--co:#52c58a;--vc:#e3a647;--au:#9aa6b8;color-scheme:dark;}}
+:root[data-theme="dark"]{
+  --bg:#0f141b;--panel:#171e28;--ink:#e6ebf2;--mute:#9aa6b8;--line:#2a3442;--line2:#415065;
+  --accent:#7aa2ff;--accent-t:#1c2a4a;
+  --good:#52c58a;--good-t:#16352a;--warn:#e3a647;--warn-t:#3a2c10;--bad:#ff7b72;--bad-t:#3b1d1d;--bad-t2:#6b2a28;--off-t:#222b37;
+  --pp:#b88af0;--pr:#7aa2ff;--co:#52c58a;--vc:#e3a647;--au:#9aa6b8;color-scheme:dark;}
+*{box-sizing:border-box}
+html,body{margin:0}
+body{background:var(--bg);color:var(--ink);font:15px/1.5 var(--sans);padding:0 0 48px}
+h1,h2,h3{text-wrap:balance;margin:0;line-height:1.25}
+code,.mono{font-family:var(--mono);font-size:.92em}
+button,select{font:inherit;color:inherit}
+:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+
+<style>
+.wrap{max-width:1240px;margin:0 auto;padding:0 16px}
+header.top{padding:24px 0 12px}
+header.top h1{font-size:26px;font-weight:600}
+header.top p{margin:6px 0 0;color:var(--mute);max-width:78ch}
+.legend{display:flex;flex-wrap:wrap;gap:6px 16px;margin-top:12px;font-size:13px;color:var(--mute)}
+.legend span{display:inline-flex;align-items:center;gap:6px}
+.sw{width:11px;height:11px;border-radius:50%;display:inline-block}
+.k-PP.sw{background:var(--pp)}.k-P.sw{background:var(--pr)}.k-C.sw{background:var(--co)}.k-VC.sw,.k-NV.sw{background:var(--vc)}.k-AUD.sw,.k-SYNC.sw{background:var(--au)}
+</style>
+<div class="wrap">
+<header class="top">
+  <h1>Simulator PBFT 10 node</h1>
+  <p>Jaringan blockchain dengan konsensus PBFT: n = 10, toleransi f = 3 node Byzantine, kuorum 2f + 1 = 7. Jalankan tahap demi tahap, ubah hash pada satu node, lalu lihat bagaimana node lain mendeteksi, menolak, dan memulihkannya.</p>
+  <div class="legend" aria-label="Warna pesan">
+    <span><i class="sw k-PP"></i>PRE-PREPARE</span><span><i class="sw k-P"></i>PREPARE</span><span><i class="sw k-C"></i>COMMIT</span>
+    <span><i class="sw k-VC"></i>VIEW-CHANGE / NEW-VIEW</span><span><i class="sw k-AUD"></i>Audit dan sinkronisasi</span>
+  </div>
+</header>
+</div>
+
+<style>
+.bar{position:sticky;top:0;z-index:5;background:var(--bg);border-bottom:1px solid var(--line);padding:10px 0}
+.bar .row{display:flex;flex-wrap:wrap;gap:8px 10px;align-items:center}
+.btn{border:1px solid var(--line2);background:var(--panel);border-radius:8px;padding:7px 12px;cursor:pointer;font-weight:500;min-height:36px}
+.btn:hover:not(:disabled){border-color:var(--accent)}
+.btn:disabled{opacity:.45;cursor:not-allowed}
+.btn.primary{background:var(--accent);border-color:var(--accent);color:#fff}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]) .btn.primary{color:#0b1220}}
+:root[data-theme="dark"] .btn.primary{color:#0b1220}
+.btn.danger{border-color:var(--bad);color:var(--bad)}
+.btn.sm{padding:5px 10px;min-height:32px;font-size:14px}
+.sw-toggle{display:inline-flex;align-items:center;gap:8px;font-size:14px;cursor:pointer}
+.spd{display:inline-flex;align-items:center;gap:8px;font-size:14px;color:var(--mute)}
+.spd input{width:110px}
+.tour{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px;font-size:13px}
+.tour .chip{border:1px solid var(--line);border-radius:999px;padding:2px 10px;color:var(--mute);background:var(--panel)}
+.tour .chip.now{border-color:var(--accent);color:var(--accent);background:var(--accent-t);font-weight:600}
+.tour .chip.done{color:var(--good);border-color:var(--good)}
+</style>
+<div class="bar"><div class="wrap">
+  <div class="row">
+    <button class="btn primary" id="btnTour">Mulai panduan 7 tahap</button>
+    <button class="btn" id="btnNext">Kirim transaksi ▶</button>
+    <button class="btn" id="btnFinish" disabled>Selesaikan aksi ⏭</button>
+    <label class="sw-toggle"><input type="checkbox" id="auto"> Putar otomatis</label>
+    <label class="spd">Kecepatan <input type="range" id="speed" min="0.5" max="3" step="0.5" value="1" aria-label="Kecepatan"><span id="speedLab">1×</span></label>
+    <button class="btn" id="btnReset">Reset</button>
+  </div>
+  <div class="tour" id="tourChips" aria-label="Tahap panduan"></div>
+</div></div>
+
+<style>
+.grid{display:grid;grid-template-columns:minmax(0,1.05fr) minmax(0,1fr);gap:16px;margin-top:16px}
+@media (max-width:960px){.grid{grid-template-columns:minmax(0,1fr)}}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:16px;min-width:0}
+.card h2{font-size:17px;font-weight:600;margin-bottom:10px}
+.card h3{font-size:14px;font-weight:600;margin:14px 0 6px;color:var(--mute);text-transform:none}
+.stats{display:flex;flex-wrap:wrap;gap:6px 14px;font-size:13px;color:var(--mute);margin-bottom:8px}
+.stats b{color:var(--ink);font-variant-numeric:tabular-nums}
+.banner{display:none;margin:0 0 8px;padding:8px 12px;border-radius:8px;font-size:14px;background:var(--warn-t);border:1px solid var(--warn);color:var(--ink)}
+.banner.on{display:block}
+.banner.crit{background:var(--bad-t);border-color:var(--bad)}
+svg.net{width:100%;height:auto;max-width:640px;display:block;margin:0 auto}
+svg.net text{fill:var(--ink);font-family:var(--sans)}
+.edge{stroke:var(--line);stroke-width:1}
+.node{cursor:pointer}
+.node .body{fill:var(--panel);stroke:var(--line2);stroke-width:2.5}
+.node.st-ok .body{fill:var(--good-t);stroke:var(--good)}
+.node.st-lag .body{fill:var(--warn-t);stroke:var(--warn)}
+.node.st-bad1 .body{fill:var(--bad-t);stroke:var(--bad);stroke-dasharray:3 3}
+.node.st-bad2 .body{fill:var(--bad-t2);stroke:var(--bad);stroke-width:3.5}
+.node.st-off .body{fill:var(--off-t);stroke:var(--mute)}
+.node.q .body{stroke-dasharray:7 4}
+.node .pring{fill:none;stroke:var(--accent);stroke-width:2}
+.node .selring{fill:none;stroke:var(--ink);stroke-width:1.5;stroke-dasharray:2 3}
+.node .nid{font-weight:600;font-size:16px;text-anchor:middle}
+.node .nh{font-size:12px;text-anchor:middle;fill:var(--mute)}
+.lab1{font-size:11px;font-weight:600;text-anchor:middle;fill:var(--mute)!important;letter-spacing:.02em}
+.lab2{font-size:12px;text-anchor:middle;font-family:var(--mono)!important}
+.dot{stroke:var(--panel);stroke-width:1}
+.dot.k-PP{fill:var(--pp)}.dot.k-P{fill:var(--pr)}.dot.k-C{fill:var(--co)}.dot.k-VC,.dot.k-NV{fill:var(--vc)}.dot.k-AUD,.dot.k-SYNC{fill:var(--au)}
+.nlegend{display:flex;flex-wrap:wrap;gap:6px 14px;font-size:12.5px;color:var(--mute);margin-top:8px;justify-content:center}
+.nlegend span{display:inline-flex;align-items:center;gap:6px}
+.nlegend i{width:13px;height:13px;border-radius:50%;border:2px solid;display:inline-block}
+.l-ok{background:var(--good-t);border-color:var(--good)!important}.l-lag{background:var(--warn-t);border-color:var(--warn)!important}
+.l-bad1{background:var(--bad-t);border-color:var(--bad)!important;border-style:dotted!important}.l-bad2{background:var(--bad-t2);border-color:var(--bad)!important}.l-off{background:var(--off-t);border-color:var(--mute)!important}
+.note{font-size:12.5px;color:var(--mute);margin:8px 0 0}
+</style>
+<div class="wrap">
+<div class="grid">
+  <section class="card" aria-label="Jaringan 10 node">
+    <h2>Jaringan</h2>
+    <div class="stats" id="stats"></div>
+    <div class="banner" id="banner" role="status"></div>
+    <svg class="net" id="net" viewBox="0 0 600 600" role="group" aria-label="Diagram 10 node, klik node untuk memilih">
+      <g id="edges"></g><g id="nodes"></g><g id="dots"></g>
+    </svg>
+    <div class="nlegend">
+      <span><i class="l-ok"></i>valid, terbaru</span><span><i class="l-lag"></i>valid, tertinggal</span>
+      <span><i class="l-bad1"></i>rusak, belum diketahui peer</span><span><i class="l-bad2"></i>rusak, sudah terdeteksi</span><span><i class="l-off"></i>offline</span>
+    </div>
+    <p class="note">Warna rusak menunjukkan sudut pandang pengamat simulasi. Node lain tidak tahu sampai ada audit. Anggap setiap node bisa mengirim langsung ke node lain; garis tipis hanya ilustrasi topologi.</p>
+  </section>
+
+  <aside style="display:grid;gap:16px;align-content:start;min-width:0">
+    <style>
+    .narr .stage{font-size:12.5px;font-weight:600;color:var(--accent);letter-spacing:.03em;text-transform:uppercase}
+    .narr h2{margin:2px 0 8px;font-size:19px}
+    .narr .body p{margin:0 0 8px}
+    .narr .body ul{margin:0 0 8px;padding-left:20px}
+    .narr .body code{background:var(--bg);border:1px solid var(--line);padding:0 4px;border-radius:4px}
+    .narr .body table{border-collapse:collapse;font-size:13.5px;width:100%;margin:4px 0 8px}
+    .narr .body td,.narr .body th{border-bottom:1px solid var(--line);padding:3px 6px;text-align:left;vertical-align:top}
+    .tag{display:inline-block;font-size:12px;font-weight:600;padding:0 7px;border-radius:999px;border:1px solid}
+    .tag.ok{color:var(--good);border-color:var(--good);background:var(--good-t)}
+    .tag.bad{color:var(--bad);border-color:var(--bad);background:var(--bad-t)}
+    .tag.warn{color:var(--warn);border-color:var(--warn);background:var(--warn-t)}
+    .stepno{font-size:12.5px;color:var(--mute)}
+    .narr{min-height:230px}
+    </style>
+    <section class="card narr" aria-label="Narasi tahap">
+      <div class="stage" id="nStage">Siap</div>
+      <h2 id="nTitle" aria-live="polite">Tekan Mulai panduan atau Kirim transaksi</h2>
+      <div class="body" id="nBody"><p>Simulasi dimulai dari kondisi awal: 10 node memegang salinan blockchain yang sama, hanya berisi blok genesis. Pilih <b>Mulai panduan 7 tahap</b> untuk alur lengkap, atau gunakan panel aksi untuk bereksperimen sendiri.</p></div>
+      <div class="stepno" id="nStep"></div>
+    </section>
+
+    <style>
+    .act .grp{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:6px}
+    .act label.f{font-size:14px;display:inline-flex;gap:6px;align-items:center}
+    .act select{border:1px solid var(--line2);background:var(--panel);border-radius:8px;padding:5px 8px;min-height:32px}
+    .act .sel{font-size:14px;color:var(--mute);margin:0 0 8px}
+    .act .sel b{color:var(--ink)}
+    </style>
+    <section class="card act" aria-label="Panel aksi">
+      <h2>Mainkan sendiri</h2>
+      <p class="sel">Node terpilih: <b id="selName">N4</b> · blok terpilih: <b id="selBlk">#2</b>. Klik node atau kartu blok untuk mengganti.</p>
+      <h3>Jaringan</h3>
+      <div class="grp">
+        <button class="btn sm" id="aRound">Buat blok</button>
+        <label class="f"><input type="checkbox" id="optBad" checked> sertakan transaksi tidak sah</label>
+      </div>
+      <div class="grp">
+        <button class="btn sm" id="aOnline">Matikan node</button>
+        <button class="btn sm" id="aSync">Sinkronkan node</button>
+      </div>
+      <h3>Perilaku node terpilih</h3>
+      <div class="grp">
+        <select id="selBeh" aria-label="Perilaku node">
+          <option value="honest">Jujur</option><option value="silent">Diam (crash)</option>
+          <option value="wrong">Byzantine: digest ngawur</option><option value="equivocate">Byzantine: primary kirim dua blok</option>
+        </select>
+        <button class="btn sm" id="aBeh">Terapkan</button>
+      </div>
+      <h3>Serangan pada penyimpanan node terpilih</h3>
+      <div class="grp">
+        <button class="btn sm danger" id="aHash">Ubah hash blok</button>
+        <button class="btn sm danger" id="aTx">Ubah data transaksi</button>
+        <button class="btn sm danger" id="aRechain">Hitung ulang semua hash</button>
+      </div>
+      <h3>Pertahanan</h3>
+      <div class="grp">
+        <button class="btn sm" id="aSelf">Verifikasi penuh</button>
+        <button class="btn sm" id="aPeer">Audit oleh peer</button>
+      </div>
+      <div class="grp">
+        <button class="btn sm" id="aRecover">Pulihkan node</button>
+        <label class="f"><input type="checkbox" id="optTamper" checked> rusak respons peer pertama</label>
+      </div>
+    </section>
+  </aside>
+</div>
+</div>
+
+<style>
+.chain{display:flex;gap:0;overflow-x:auto;padding:4px 2px 12px;align-items:stretch}
+.blk{flex:0 0 232px;border:1.5px solid var(--line2);border-radius:10px;padding:10px;background:var(--panel);cursor:pointer;text-align:left}
+.blk.ok{border-color:var(--good)}
+.blk.bad{border-color:var(--bad);background:var(--bad-t)}
+.blk.sel{outline:3px solid var(--accent);outline-offset:1px}
+.blk .bh{display:flex;justify-content:space-between;gap:6px;align-items:center;margin-bottom:6px;flex-wrap:wrap}
+.blk dl{margin:0;display:grid;grid-template-columns:auto 1fr;gap:1px 8px;font-size:12.5px}
+.blk dt{color:var(--mute)}
+.blk dd{margin:0;font-family:var(--mono);overflow-wrap:anywhere}
+.blk .tx{margin:6px 0 0;padding:0;list-style:none;font-size:12.5px;border-top:1px solid var(--line);padding-top:6px}
+.blk .qc{font-size:12.5px;margin-top:4px;color:var(--mute)}
+.lk{flex:0 0 36px;display:grid;place-items:center;font-size:20px;color:var(--mute)}
+.lk.bad{color:var(--bad);font-weight:700}
+.chips{display:flex;gap:4px;flex-wrap:wrap}
+.card .hd{display:flex;flex-wrap:wrap;gap:8px 16px;align-items:baseline;justify-content:space-between;margin-bottom:6px}
+.card .hd h2{margin:0}
+.card .hd p{margin:0;color:var(--mute);font-size:14px}
+.tbl{overflow-x:auto}
+.tbl table{border-collapse:collapse;width:100%;font-size:13.5px;min-width:640px}
+.tbl th,.tbl td{border-bottom:1px solid var(--line);padding:6px 8px;text-align:left;white-space:nowrap;font-variant-numeric:tabular-nums}
+.tbl th{font-weight:600;color:var(--mute);font-size:12.5px}
+.tbl tr.row{cursor:pointer}
+.tbl tr.row:hover{background:var(--bg)}
+.tbl tr.sel td{background:var(--accent-t)}
+.tbl td.wrap2{white-space:normal;min-width:180px}
+.log{font:13px/1.55 var(--mono);max-height:320px;overflow:auto;background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:8px 12px}
+.log div{white-space:pre-wrap;overflow-wrap:anywhere}
+.log .ok{color:var(--good)}.log .warn{color:var(--warn)}.log .bad{color:var(--bad)}.log .info{color:var(--ink)}
+.log .n{color:var(--mute)}
+.stack{display:grid;gap:16px;margin-top:16px}
+footer.f{margin-top:20px;font-size:13px;color:var(--mute);max-width:90ch}
+footer.f li{margin:2px 0}
+</style>
+<div class="wrap stack">
+  <section class="card" aria-label="Penjelajah rantai">
+    <div class="hd"><h2 id="chTitle">Rantai di N4</h2><p id="chSub"></p></div>
+    <div class="chain" id="chain"></div>
+  </section>
+
+  <section class="card" aria-label="Status node">
+    <div class="hd"><h2>Status tiap node</h2><p>Klik baris untuk memilih node.</p></div>
+    <div class="tbl"><table>
+      <thead><tr><th>Node</th><th>Perilaku</th><th>Jaringan</th><th>Tinggi</th><th>Head</th><th>Verifikasi penuh</th><th>Pelanggaran</th><th>Dicurigai oleh</th></tr></thead>
+      <tbody id="tbody"></tbody>
+    </table></div>
+  </section>
+
+  <section class="card" id="evalCard" aria-label="Evaluasi">
+    <div class="hd"><h2>Evaluasi sebelum dan sesudah serangan</h2><p id="evSub"></p></div>
+    <div class="tbl"><table>
+      <thead><tr><th>Tahap</th><th>Node valid</th><th>Online</th><th>Tinggi maks</th><th>View</th><th id="evW">Node dipantau</th><th>Peer curiga</th><th>Keputusan</th></tr></thead>
+      <tbody id="evBody"></tbody>
+    </table></div>
+    <h3>Blok yang diserang pada node dipantau</h3>
+    <div class="tbl"><table>
+      <thead><tr><th>Keadaan</th><th>Hash tersimpan</th><th>Hash hitung ulang</th><th>Merkle cocok</th><th>prev_hash blok berikutnya</th><th>Verifikasi</th></tr></thead>
+      <tbody id="cmpBody"><tr><td colspan="6">Belum ada serangan. Ubah hash atau data satu blok untuk mengisi tabel ini.</td></tr></tbody>
+    </table></div>
+  </section>
+
+  <section class="card" aria-label="Log">
+    <div class="hd"><h2>Log kejadian</h2><p>Terbaru di bawah.</p></div>
+    <div class="log" id="log" role="log"></div>
+  </section>
+
+  <footer class="f">
+    <p><b>Batas simulasi ini.</b></p>
+    <ul>
+      <li>Tanda tangan disimulasikan dengan SHA-256 atas kunci tiap pihak. Versi Python (<code>pbft_sim.py</code>) memakai Ed25519.</li>
+      <li>Satu blok per putaran. View change tidak memuat pengusulan ulang blok yang sudah prepared, karena skenario di sini tidak menghasilkannya.</li>
+      <li>Jaringan diasumsikan tanpa latensi acak dan tanpa kehilangan pesan. Kondisi lebih dari 3 node Byzantine yang berkomplot (fork) hanya didemonstrasikan di skrip Python, skenario S9-4.</li>
+      <li>Transaksi acak memakai generator semu dengan benih tetap, sehingga urutan kejadian sama setiap reset.</li>
+    </ul>
+  </footer>
+</div>
+
+<script>
+"use strict";
+/* ================= Kriptografi dan utilitas ================= */
+const IDS=Array.from({length:10},(_,i)=>"N"+i),N=10,F=3,Q=7;
+const ACC=["Andi","Budi","Citra","Dewi","Eka"];
+const $=s=>document.querySelector(s);
+const clone=o=>JSON.parse(JSON.stringify(o));
+const short=h=>String(h).slice(0,8);
+const REDUCED=window.matchMedia&&matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+const PR=[];for(let n=2;PR.length<64;n++){if(PR.every(p=>n%p))PR.push(n)}
+const frac=x=>x-Math.floor(x);
+const K256=PR.map(p=>Math.floor(frac(Math.cbrt(p))*4294967296)>>>0);
+const H0=PR.slice(0,8).map(p=>Math.floor(frac(Math.sqrt(p))*4294967296)>>>0);
+function sha256(s){
+  const b=new TextEncoder().encode(s),l=b.length,n=((l+9+63)>>6)<<6,m=new Uint8Array(n);
+  m.set(b);m[l]=0x80;const dv=new DataView(m.buffer);dv.setUint32(n-4,(l*8)>>>0);dv.setUint32(n-8,Math.floor(l*8/4294967296));
+  let h=H0.slice();const w=new Uint32Array(64);
+  for(let i=0;i<n;i+=64){
+    for(let t=0;t<16;t++)w[t]=dv.getUint32(i+t*4);
+    for(let t=16;t<64;t++){const a=w[t-15],c=w[t-2];
+      const s0=((a>>>7)|(a<<25))^((a>>>18)|(a<<14))^(a>>>3),s1=((c>>>17)|(c<<15))^((c>>>19)|(c<<13))^(c>>>10);
+      w[t]=(w[t-16]+s0+w[t-7]+s1)>>>0}
+    let [a,b2,c,d,e,f,g,hh]=h;
+    for(let t=0;t<64;t++){
+      const S1=((e>>>6)|(e<<26))^((e>>>11)|(e<<21))^((e>>>25)|(e<<7)),ch=(e&f)^(~e&g),t1=(hh+S1+ch+K256[t]+w[t])>>>0;
+      const S0=((a>>>2)|(a<<30))^((a>>>13)|(a<<19))^((a>>>22)|(a<<10)),mj=(a&b2)^(a&c)^(b2&c),t2=(S0+mj)>>>0;
+      hh=g;g=f;f=e;e=(d+t1)>>>0;d=c;c=b2;b2=a;a=(t1+t2)>>>0}
+    h=[h[0]+a,h[1]+b2,h[2]+c,h[3]+d,h[4]+e,h[5]+f,h[6]+g,h[7]+hh].map(x=>x>>>0);
+  }
+  return h.map(x=>x.toString(16).padStart(8,"0")).join("");
+}
+function canon(o){
+  if(o===null||typeof o!=="object")return JSON.stringify(o);
+  if(Array.isArray(o))return "["+o.map(canon).join(",")+"]";
+  return "{"+Object.keys(o).sort().map(k=>JSON.stringify(k)+":"+canon(o[k])).join(",")+"}";
+}
+const sign=(who,obj)=>sha256("sig|"+who+"|"+canon(obj));
+let seed=12345;
+function rng(){seed|=0;seed=seed+0x6D2B79F5|0;let t=Math.imul(seed^seed>>>15,1|seed);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296}
+
+/* ================= Blockchain ================= */
+const txBody=t=>({sender:t.sender,receiver:t.receiver,amount:t.amount,nonce:t.nonce});
+function makeTx(s,r,a,n){const b={sender:s,receiver:r,amount:a,nonce:n};return {...b,signature:sign("acc:"+s,b)}}
+const newState=()=>({bal:Object.fromEntries(ACC.map(a=>[a,1000])),non:Object.fromEntries(ACC.map(a=>[a,0]))});
+function applyTx(t,st){
+  const s=t.sender,r=t.receiver,a=t.amount;
+  if(!ACC.includes(s)||!ACC.includes(r))return "akun tidak dikenal";
+  if(t.signature!==sign("acc:"+s,txBody(t)))return "tanda tangan transaksi tidak valid";
+  if(t.nonce!==st.non[s]+1)return "nonce salah";
+  if(!(a>0)||st.bal[s]<a)return "saldo tidak cukup ("+s+": "+st.bal[s]+", kirim "+a+")";
+  st.bal[s]-=a;st.bal[r]+=a;st.non[s]=t.nonce;return null;
+}
+function merkle(txs){
+  let lv=txs.map(t=>sha256(canon(t)));if(!lv.length)lv=[sha256("")];
+  while(lv.length>1){const nx=[];for(let i=0;i+1<lv.length;i+=2)nx.push(sha256(lv[i]+lv[i+1]));if(lv.length%2)nx.push(lv[lv.length-1]);lv=nx}
+  return lv[0];
+}
+const blockHash=b=>sha256(canon({index:b.index,prev:b.prev,merkle:b.merkle,proposer:b.proposer}));
+function mkBlock(index,prev,txs,proposer){const b={index,prev,txs,merkle:merkle(txs),proposer};b.hash=blockHash(b);b.cert=null;return b}
+const GENESIS=mkBlock(0,"0".repeat(64),[],"GENESIS");
+const commitBody=(view,seq,digest,sender)=>({type:"COMMIT",view,seq,digest,sender});
+function certCount(b){
+  if(!b.cert)return 0;let c=0;
+  for(const [nid,sg] of Object.entries(b.cert.sigs))if(IDS.includes(nid)&&sg===sign("node:"+nid,commitBody(b.cert.view,b.index,b.hash,nid)))c++;
+  return c;
+}
+function replay(chain){const st=newState();for(let i=1;i<chain.length;i++)chain[i].txs.forEach(t=>applyTx(t,st));return st}
+function validNext(b,head,st){
+  if(b.index!==head.index+1)return{err:"tinggi "+b.index+" tidak sesuai, butuh "+(head.index+1)};
+  if(b.prev!==head.hash)return{err:"prev_hash tidak menyambung ke head lokal"};
+  if(b.hash!==blockHash(b))return{err:"hash blok tidak cocok dengan header"};
+  if(b.merkle!==merkle(b.txs))return{err:"merkle root tidak cocok dengan transaksi"};
+  const s2={bal:{...st.bal},non:{...st.non}};
+  for(let k=0;k<b.txs.length;k++){const e=applyTx(b.txs[k],s2);if(e)return{err:"tx#"+k+": "+e}}
+  return{st:s2};
+}
+function verifyChain(chain){
+  const errs=[];
+  if(!chain.length||canon(chain[0])!==canon(GENESIS))errs.push({i:0,k:"GENESIS",d:"genesis berbeda"});
+  const st=newState();
+  for(let i=1;i<chain.length;i++){
+    const b=chain[i],p=chain[i-1],calc=blockHash(b);
+    if(b.index!==i)errs.push({i,k:"INDEX",d:"nomor urut salah"});
+    if(b.hash!==calc)errs.push({i,k:"HASH",d:"tersimpan "+short(b.hash)+" ≠ hitung ulang "+short(calc)});
+    if(b.prev!==p.hash)errs.push({i,k:"LINK",d:"prev_hash "+short(b.prev)+" ≠ hash blok #"+(i-1)+" ("+short(p.hash)+")"});
+    if(b.merkle!==merkle(b.txs))errs.push({i,k:"MERKLE",d:"isi transaksi tidak cocok dengan merkle root"});
+    b.txs.forEach((t,k)=>{const e=applyTx(t,st);if(e)errs.push({i,k:"TX",d:"tx#"+k+": "+e})});
+    const v=certCount(b);if(v<Q)errs.push({i,k:"QC",d:"hanya "+v+"/"+N+" tanda tangan sah (butuh "+Q+")"});
+  }
+  return errs;
+}
+const KIND_HELP={HASH:"hash tersimpan tidak sama dengan hash hitung ulang",LINK:"prev_hash tidak sama dengan hash blok sebelumnya",MERKLE:"transaksi tidak cocok dengan merkle root",TX:"transaksi tidak sah",QC:"tanda tangan kuorum kurang atau tidak sah",INDEX:"nomor urut salah",GENESIS:"genesis berbeda"};
+
+/* ================= Dunia simulasi ================= */
+let W;
+function newWorld(){
+  seed=12345;const nodes={};
+  IDS.forEach(id=>nodes[id]={id,chain:[clone(GENESIS)],online:true,behavior:"honest",distrusted:new Set(),tag:"",tag2:""});
+  return{nodes,view:0,sel:"N4",watch:"N4",selBlk:2,cnt:{PP:0,P:0,C:0,VC:0,NV:0,AUD:0,SYNC:0},steps:0,stuck:false,cmp:null,eval:[],note:"",logs:[]};
+}
+const nd=id=>W.nodes[id];
+const head=n=>n.chain[n.chain.length-1];
+const onlineIds=()=>IDS.filter(i=>nd(i).online);
+const distrustCount=id=>IDS.filter(o=>nd(o).distrusted.has(id)).length;
+const usablePrimary=id=>nd(id).online&&nd(id).behavior!=="silent"&&distrustCount(id)<Q;
+const primaryOf=v=>IDS[v%N];
+function refNode(){
+  let best=null;
+  for(const id of IDS){const n=nd(id);if(!n.online||n.behavior!=="honest")continue;if(verifyChain(n.chain).length)continue;if(!best||n.chain.length>best.chain.length)best=n}
+  return best||nd("N0");
+}
+function clearTags(){IDS.forEach(i=>{nd(i).tag="";nd(i).tag2=""})}
+function bcast(kind,froms,tos){const m=[];froms.forEach(a=>tos.forEach(b=>{if(a!==b)m.push([a,b,kind])}));W.cnt[kind]+=m.length;return m}
+const txLabel=t=>t.sender+" → "+t.receiver+" "+t.amount+" (nonce "+t.nonce+")";
+const strip=b=>{const c=clone(b);delete c.cert;return c};
+let STAGE="";
+function S(o){W.steps++;if(STAGE&&!o.stage)o.stage=STAGE;return o}
+const tagOk=t=>'<span class="tag ok">'+t+'</span>',tagBad=t=>'<span class="tag bad">'+t+'</span>',tagWarn=t=>'<span class="tag warn">'+t+'</span>';
+
+function blockView(id,idx){
+  const ch=nd(id).chain,b=ch[idx];if(!b)return null;const nx=ch[idx+1];
+  return{stored:b.hash,recalc:blockHash(b),merkleOk:b.merkle===merkle(b.txs),nextPrev:nx?nx.prev:"-",valid:verifyChain(ch).length===0};
+}
+function makeTxs(st,invalid){
+  const non={...st.non},out=[];
+  for(let i=0;i<3;i++){
+    const a=ACC[Math.floor(rng()*5)];let b;do{b=ACC[Math.floor(rng()*5)]}while(b===a);
+    non[a]++;out.push(makeTx(a,b,10+Math.floor(rng()*90),non[a]));
+  }
+  if(invalid){
+    out.push(makeTx("Eka","Citra",5000,non.Eka+1));
+    const body={sender:"Andi",receiver:"Eka",amount:10,nonce:non.Andi+1};
+    out.push({...body,signature:sign("acc:Budi",body)});
+  }
+  return out;
+}
+function chainAccept(node,cand){
+  const e=verifyChain(cand);if(e.length)return"blok #"+e[0].i+" "+e[0].k;
+  if(cand.length<node.chain.length)return"lebih pendek dari rantai lokal";
+  for(let i=0;i<node.chain.length;i++)if(cand[i].hash!==node.chain[i].hash)return"bertentangan dengan blok final lokal (#"+i+")";
+  return null;
+}
+function autoSync(){
+  const out=[];const ref=refNode();
+  IDS.forEach(id=>{const n=nd(id);
+    if(!n.online||n===ref||n.chain.length>=ref.chain.length||verifyChain(n.chain).length)return;
+    if(!chainAccept(n,ref.chain)){const got=ref.chain.length-n.chain.length;n.chain=clone(ref.chain);out.push(["info",id+" menyusul "+got+" blok dari "+ref.id+" sebelum putaran dimulai"])}
+  });
+  return out;
+}
+
+/* ================= Generator aksi: tiap yield = satu langkah ================= */
+function* roundGen(opts={}){
+  clearTags();W.stuck=false;
+  const pre=autoSync();
+  const ref=refNode(),st=replay(ref.chain),txs=makeTxs(st,opts.invalid);
+  const verdict=txs.map(t=>{const s2={bal:{...st.bal},non:{...st.non}};
+    // verdict diurutkan: transaksi sah mengubah state berurutan
+    return t});
+  const sv={bal:{...st.bal},non:{...st.non}};
+  const rows=txs.map(t=>{const e=applyTx(t,sv);return"<tr><td>"+txLabel(t)+"</td><td>"+(e?tagBad("ditolak")+" "+e:tagOk("sah"))+"</td></tr>"});
+  yield S({title:"Transaksi masuk ke mempool",
+    html:"<p>Klien mengirim "+txs.length+" transaksi. Primary memeriksa tanda tangan, nonce, dan saldo sebelum memasukkannya ke blok.</p><table>"+rows.join("")+"</table>",
+    msgs:[],log:pre.concat([["info","Mempool menerima "+txs.length+" transaksi"]])});
+  let attempts=0;
+  while(attempts<4){
+    const v=W.view,pid=primaryOf(v);
+    if(!usablePrimary(pid)){
+      const why=!nd(pid).online?"offline":nd(pid).behavior==="silent"?"diam":"dikarantina oleh "+distrustCount(pid)+" node";
+      const moved=yield* timeoutVC("Primary "+pid+" ("+why+") tidak mengusulkan blok.");
+      attempts++;if(!moved)return;continue;
+    }
+    const res=yield* normalPhases(pid,txs,v);
+    if(res.ok)return;
+    attempts++;
+    const moved=yield* timeoutVC("Tidak ada blok yang mencapai kuorum pada view "+v+".");
+    if(!moved)return;
+  }
+}
+function* normalPhases(pid,txs,v){
+  const P=nd(pid),h=head(P).index+1,stP=replay(P.chain);
+  const sv={bal:{...stP.bal},non:{...stP.non}},good=[];
+  txs.forEach(t=>{if(!applyTx(t,sv))good.push(t)});
+  const blkA=mkBlock(h,head(P).hash,good,pid);let blkB=null;
+  if(P.behavior==="wrong")blkA.hash=sha256("ngawur|"+pid+"|"+h);
+  if(P.behavior==="equivocate")blkB=mkBlock(h,head(P).hash,good.slice(0,-1),pid);
+  const others=onlineIds().filter(i=>i!==pid),recv={},pp={},reasons=[];
+  const m1=bcast("PP",[pid],others);
+  others.forEach((id,k)=>{recv[id]=(blkB&&k%2)?blkB:blkA});
+  others.forEach(id=>{const n=nd(id);
+    if(n.behavior==="silent"){n.tag="diam";return}
+    if(n.distrusted.has(pid)){reasons.push(id+": primary dikarantina");n.tag="PP ✗";return}
+    const r=validNext(recv[id],head(n),replay(n.chain));
+    if(r.err){reasons.push(id+": "+r.err);n.tag="PP ✗"}else{pp[id]=recv[id];n.tag="PP ✓"}
+  });
+  pp[pid]=blkA;P.tag="PP kirim";
+  const acc=Object.keys(pp).length-1;
+  const two=blkB?"<p>"+tagBad("Primary Byzantine")+" mengirim <b>dua blok berbeda</b> ke dua kelompok node: <code>"+short(blkA.hash)+"</code> dan <code>"+short(blkB.hash)+"</code>.</p>":"";
+  yield S({title:"Fase 1 · PRE-PREPARE",
+    html:"<p><b>"+pid+"</b> (primary view "+v+") menyusun blok #"+h+" berisi "+good.length+" transaksi sah, lalu mengirimnya ke "+others.length+" node lain.</p>"+two+
+      "<p>Hash blok <code>"+short(blkA.hash)+"</code>, merkle <code>"+short(blkA.merkle)+"</code>, prev <code>"+short(blkA.prev)+"</code>.</p>"+
+      "<p>Tiap penerima memeriksa sendiri tinggi, prev_hash, hash, merkle, tanda tangan, nonce, dan saldo. Diterima: <b>"+acc+"/"+others.length+"</b>.</p>"+
+      (reasons.length?"<ul>"+reasons.map(r=>"<li>"+r+"</li>").join("")+"</ul>":""),
+    msgs:m1,log:[["info","PRE-PREPARE: "+pid+" → blok #"+h+" "+short(blkA.hash)+", diterima "+acc+"/"+others.length]].concat(reasons.map(r=>["warn","  menolak "+r]))});
+
+  const dSent=id=>nd(id).behavior==="wrong"?sha256("ngawur|"+id):pp[id].hash;
+  const senders=others.filter(id=>pp[id]&&nd(id).behavior!=="silent");
+  const m2=bcast("P",senders,onlineIds());
+  const prepared={},ignored=[];
+  onlineIds().forEach(r=>{
+    if(!pp[r]||nd(r).behavior==="silent")return;
+    let c=0;
+    senders.forEach(s=>{if(s!==r&&nd(r).distrusted.has(s)){if(!ignored.includes(s))ignored.push(s);return}
+      if(dSent(s)===pp[r].hash)c++});
+    nd(r).tag="P "+c+"/"+(Q-1);if(c>=Q-1)prepared[r]=true;
+  });
+  const wrongS=senders.filter(s=>nd(s).behavior==="wrong");
+  const np=Object.keys(prepared).length;
+  yield S({title:"Fase 2 · PREPARE",
+    html:"<p>Setiap backup yang menerima PRE-PREPARE sah menyiarkan PREPARE berisi digest blok ke semua node ("+senders.length+" pengirim, "+m2.length+" pesan).</p>"+
+      "<p>Sebuah node berstatus <b>prepared</b> bila memegang PRE-PREPARE dan menerima paling sedikit <b>2f = "+(Q-1)+"</b> PREPARE dari backup dengan digest yang sama.</p>"+
+      "<p>Node prepared: <b>"+np+"/"+onlineIds().length+"</b>.</p>"+
+      (wrongS.length?"<p>"+tagWarn("diabaikan")+" PREPARE dari "+wrongS.join(", ")+": digest tidak cocok dengan blok.</p>":"")+
+      (ignored.length?"<p>"+tagWarn("karantina")+" suara dari "+ignored.join(", ")+" tidak dihitung oleh node yang mencurigainya.</p>":""),
+    msgs:m2,log:[["info","PREPARE: "+senders.length+" pengirim, "+m2.length+" pesan, "+np+" node prepared"]].concat(wrongS.length?[["warn","  digest ngawur dari "+wrongS.join(", ")+" diabaikan"]]:[]).concat(ignored.length?[["warn","  suara "+ignored.join(", ")+" tidak dihitung (karantina)"]]:[])});
+
+  const dC=id=>nd(id).behavior==="wrong"?sha256("ngawur|"+id):pp[id].hash;
+  const committers=onlineIds().filter(i=>prepared[i]);
+  const m3=bcast("C",committers,onlineIds());
+  const committed={};
+  onlineIds().forEach(r=>{
+    if(!prepared[r])return;
+    const sg=[];
+    committers.forEach(s=>{if(s!==r&&nd(r).distrusted.has(s))return;if(dC(s)===pp[r].hash)sg.push(s)});
+    nd(r).tag="C "+sg.length+"/"+Q;if(sg.length>=Q)committed[r]=sg;
+  });
+  const nc=Object.keys(committed).length;
+  yield S({title:"Fase 3 · COMMIT",
+    html:"<p>Node prepared menyiarkan COMMIT bertanda tangan ("+committers.length+" pengirim, "+m3.length+" pesan).</p>"+
+      "<p>Sebuah node <b>committed-local</b> bila prepared dan menerima paling sedikit <b>2f + 1 = "+Q+"</b> COMMIT cocok. Kumpulan tanda tangan itu menjadi <i>commit certificate</i> yang melekat pada blok.</p>"+
+      "<p>Node committed: <b>"+nc+"/"+onlineIds().length+"</b>.</p>",
+    msgs:m3,log:[["info","COMMIT: "+committers.length+" pengirim, "+m3.length+" pesan, "+nc+" node committed"]]});
+
+  const done=[];
+  Object.keys(committed).forEach(r=>{
+    const b=clone(pp[r]);b.cert={view:v,sigs:{}};
+    committed[r].forEach(s=>{b.cert.sigs[s]=sign("node:"+s,commitBody(v,b.index,b.hash,s))});
+    nd(r).chain.push(b);done.push(r);nd(r).tag="✓ #"+b.index;
+  });
+  if(done.length<Q){
+    return(yield S({title:"Kuorum tidak tercapai",
+      html:"<p>Hanya "+done.length+" node yang meng-commit. Dibutuhkan "+Q+". Blok <b>tidak</b> ditambahkan, jadi tidak ada fork. Node akan menunggu timer lalu meminta view change.</p>",
+      msgs:[],log:[["bad","Commit gagal: "+done.length+" < "+Q]]}),{ok:false});
+  }
+  const lastB=nd(done[0]).chain[nd(done[0]).chain.length-1];
+  const qcn=certCount(lastB);
+  const quar=IDS.filter(i=>nd(i).online&&distrustCount(i)>=Q);
+  const hidden=done.filter(i=>verifyChain(nd(i).chain).length&&!quar.includes(i));
+  let extra="";
+  if(hidden.length)extra+="<p>"+tagWarn("perhatikan")+" "+hidden.join(", ")+" menyimpan rantai rusak, tetapi tetap ikut vote dan meng-commit. Validasi blok baru hanya memeriksa sambungan ke head lokal dan transaksi baru, bukan seluruh sejarah. Karena itu diperlukan audit penuh.</p>";
+  if(quar.length)extra+="<p>"+tagOk("karantina")+" suara "+quar.join(", ")+" tidak dihitung. Kuorum tetap 7 dari 10, dan blok final dengan "+qcn+" tanda tangan sah.</p>";
+  W.note="Blok #"+lastB.index+" final, "+qcn+" tanda tangan";
+  yield S({title:"Eksekusi · blok #"+lastB.index+" final",
+    html:"<p>"+done.length+" node menambahkan blok #"+lastB.index+" ke rantainya. Commit certificate berisi <b>"+qcn+"</b> tanda tangan sah, melampaui kuorum "+Q+".</p>"+extra+
+      "<p>Hash blok <code>"+short(lastB.hash)+"</code> kini menjadi prev_hash untuk blok berikutnya, sehingga mengubah blok ini akan memutus tautan.</p>",
+    msgs:[],log:[["ok","Blok #"+lastB.index+" final di "+done.length+" node, QC "+qcn+"/"+N]].concat(hidden.length?[["warn","  "+hidden.join(", ")+" rantai rusak tetapi ikut vote (belum diaudit)"]]:[])});
+  return{ok:true};
+}
+function* timeoutVC(reason){
+  const v=W.view;let target=v+1;
+  IDS.forEach(i=>{const n=nd(i);n.tag=n.online?(n.behavior==="silent"?"diam":"timeout"):""});
+  yield S({title:"Timer habis di view "+v,html:"<p>"+reason+"</p><p>Backup jujur tidak menunggu selamanya. Setelah timer habis, mereka meminta pergantian primary (view change).</p>",msgs:[],log:[["warn","Timeout view "+v+": "+reason]]});
+  for(let tries=0;tries<3;tries++){
+    const senders=onlineIds().filter(i=>nd(i).behavior!=="silent");
+    const VC=bcast("VC",senders,onlineIds());
+    senders.forEach(i=>{nd(i).tag="VC→"+target});
+    if(senders.length<Q){
+      W.stuck=true;
+      yield S({title:"VIEW-CHANGE gagal: kuorum tidak ada",
+        html:"<p>Hanya "+senders.length+" node yang mengirim VIEW-CHANGE untuk view "+target+", padahal dibutuhkan "+Q+".</p><p>Jaringan <b>berhenti membuat blok</b> (liveness hilang), tetapi tetap tidak ada fork: keamanan lebih dulu daripada kelangsungan.</p>",
+        msgs:VC,log:[["bad","VIEW-CHANGE "+senders.length+" < "+Q+": jaringan berhenti, tanpa fork"]]});
+      return false;
+    }
+    yield S({title:"VIEW-CHANGE ke view "+target,html:"<p>"+senders.length+" node menyiarkan VIEW-CHANGE bertanda tangan berisi head dan bukti prepared terakhir ("+VC.length+" pesan). Dibutuhkan "+Q+" untuk berpindah.</p>",msgs:VC,log:[["info","VIEW-CHANGE → view "+target+": "+senders.length+" pengirim"]]});
+    const np=primaryOf(target);
+    if(!usablePrimary(np)){
+      yield S({title:"Primary baru "+np+" juga tidak merespons",html:"<p>Tidak ada NEW-VIEW dari "+np+". Node meminta view "+(target+1)+" dengan timer yang digandakan.</p>",msgs:[],log:[["warn",np+" tidak mengirim NEW-VIEW; naik ke view "+(target+1)]]});
+      target++;continue;
+    }
+    const NV=bcast("NV",[np],onlineIds());
+    W.view=target;IDS.forEach(i=>{if(nd(i).online&&nd(i).behavior!=="silent")nd(i).tag="view "+target});
+    yield S({title:"NEW-VIEW · primary baru "+np,html:"<p><b>"+np+"</b> mengumpulkan "+senders.length+" VIEW-CHANGE sebagai bukti, lalu menyiarkan NEW-VIEW. Semua node jujur kini berada di view <b>"+target+"</b> dan mengulang pengusulan blok.</p>",msgs:NV,log:[["ok","NEW-VIEW: primary "+np+", view "+target]]});
+    return true;
+  }
+  W.stuck=true;return false;
+}
+function* syncGen(id,opts={}){
+  const n=nd(id);
+  if(!n.online){yield S({title:"Sinkronisasi gagal",html:"<p>"+id+" sedang offline.</p>",msgs:[],log:[["warn",id+" offline"]]});return false}
+  const errs=verifyChain(n.chain);let intro="";
+  if(errs.length){
+    const keep=Math.max(1,Math.min(...errs.map(e=>e.i)));
+    const dropped=n.chain.length-keep;n.chain=n.chain.slice(0,keep);
+    intro="<p>"+id+" memverifikasi rantainya sendiri dan menemukan kerusakan mulai blok #"+keep+". Blok #"+keep+" sampai akhir ("+dropped+" blok) dibuang. Blok sebelumnya tetap karena masih lolos verifikasi.</p>";
+    yield S({title:"Memangkas bagian rusak di "+id,html:intro,msgs:[],log:[["warn",id+": buang "+dropped+" blok mulai #"+keep]]});
+  }
+  const peers=IDS.filter(p=>p!==id&&nd(p).online&&!n.distrusted.has(p)&&distrustCount(p)<Q);
+  for(let a=0;a<peers.length;a++){
+    const p=peers[a],cand=clone(nd(p).chain);
+    const msgs=[[id,p,"SYNC"],[p,id,"SYNC"]];W.cnt.SYNC+=2;
+    let tam="";
+    if(opts.tamperFirst&&a===0&&cand.length>2&&cand[2].txs.length){cand[2].txs[0].amount=999;tam=" Respons ini sengaja dirusak saat transit untuk menguji validasi."}
+    const why=chainAccept(n,cand);
+    if(why){
+      yield S({title:"Rantai dari "+p+" ditolak",html:"<p>"+id+" meminta rantai ke "+p+" lalu memverifikasinya dari genesis, termasuk commit certificate.</p><p>"+tagBad("ditolak")+" "+why+"."+tam+"</p><p>Node tidak mempercayai pengirim; ia hanya mempercayai hasil verifikasinya sendiri. Ia mencoba peer lain.</p>",msgs,log:[["bad",id+": rantai dari "+p+" ditolak ("+why+")"]]});
+      continue;
+    }
+    const got=cand.length-n.chain.length;n.chain=cand;n.tag="✓ sinkron";
+    yield S({title:"Sinkronisasi berhasil dari "+p,html:"<p>"+id+" menerima "+got+" blok dari "+p+". Verifikasi penuh lolos: hash, tautan, merkle, transaksi, dan tanda tangan kuorum setiap blok. Rantai kini sama dengan mayoritas.</p>",msgs,log:[["ok",id+": menerima "+got+" blok dari "+p+", verifikasi LULUS"]]});
+    return true;
+  }
+  yield S({title:"Tidak ada peer dengan rantai valid",html:"<p>"+id+" tidak menemukan peer yang dapat dipercaya.</p>",msgs:[],log:[["bad",id+": sinkronisasi gagal"]]});
+  return false;
+}
+function* selfAuditGen(id){
+  const errs=verifyChain(nd(id).chain);
+  const rows=errs.map(e=>"<tr><td>#"+e.i+"</td><td><span class='tag bad'>"+e.k+"</span></td><td>"+e.d+"</td></tr>").join("");
+  yield S({title:"Verifikasi penuh di "+id,
+    html:"<p>"+id+" menghitung ulang hash tiap blok dari genesis, memeriksa tautan prev_hash, merkle root, transaksi, dan tanda tangan kuorum.</p>"+
+      (errs.length?"<p>"+tagBad("TIDAK VALID")+" "+errs.length+" pelanggaran:</p><table>"+rows+"</table>":"<p>"+tagOk("VALID")+" semua blok lolos.</p>")+
+      "<p class='stepno'>Self-audit hanya dapat dipercaya jika perangkat lunak node masih jujur, jadi peer tetap perlu memeriksa.</p>",
+    msgs:[],log:errs.length?errs.map(e=>["bad","  blok #"+e.i+" ["+e.k+"] "+e.d]).concat([]):[["ok",id+" valid"]]});
+}
+function* peerAuditGen(target,opts={}){
+  const t=nd(target);
+  if(!t.online){yield S({title:"Audit gagal",html:"<p>"+target+" offline.</p>",msgs:[],log:[["warn",target+" offline"]]});return}
+  const peers=onlineIds().filter(i=>i!==target);
+  yield S({title:"Audit: peer meminta rantai "+target,html:"<p>Tiap peer mengirim permintaan rantai ke "+target+". Tanpa pesan ini, tidak ada cara bagi mereka mengetahui isi penyimpanan "+target+".</p>",msgs:bcast("AUD",peers,[target]),log:[["info","Audit: "+peers.length+" peer meminta rantai "+target]]});
+  yield S({title:target+" mengirim salinan rantainya",html:"<p>"+target+" menjawab dengan seluruh rantai. Peer tidak percaya begitu saja; masing-masing akan memverifikasi sendiri.</p>",msgs:bcast("AUD",[target],peers),log:[["info",target+" mengirim rantai ke "+peers.length+" peer"]]});
+  const res=[];
+  peers.forEach(p=>{
+    const served=clone(t.chain),errs=verifyChain(served),own=nd(p).chain,diff=[];
+    for(let i=0;i<Math.min(served.length,own.length);i++)if(canon(strip(served[i]))!==canon(strip(own[i])))diff.push(i);
+    const bad=errs.length>0||diff.length>0;res.push({p,bad,errs,diff});
+    if(bad)nd(p).distrusted.add(target);else nd(p).distrusted.delete(target);
+  });
+  const nb=res.filter(r=>r.bad).length,first=res.find(r=>r.bad);
+  let html="<p>Setiap peer memverifikasi salinan itu dari genesis dan membandingkannya dengan salinannya sendiri.</p><p>Hasil: <b>"+nb+" dari "+res.length+"</b> peer menyatakan rantai "+target+" "+(nb?tagBad("tidak valid"):tagOk("valid dan konsisten"))+".</p>";
+  if(first){html+="<table>"+first.errs.map(e=>"<tr><td>#"+e.i+"</td><td><span class='tag bad'>"+e.k+"</span></td><td>"+e.d+"</td></tr>").join("")+"</table><p>Blok yang berbeda dari salinan "+first.p+": <b>"+(first.diff.length?first.diff.map(i=>"#"+i).join(", "):"tidak ada")+"</b>.</p>"}
+  if(nb>=Q)html+="<p>"+tagOk("karantina")+" "+nb+" peer (≥ "+Q+") kini tidak menghitung suara maupun usulan blok dari "+target+". Ambang kuorum tidak diturunkan.</p>";
+  else if(nb>0)html+="<p>"+tagWarn("sebagian")+" hanya "+nb+" peer yang mencurigai "+target+".</p>";
+  else html+="<p>Karantina "+target+" dicabut oleh peer yang puas dengan hasil verifikasi.</p>";
+  if(opts.recovering)W.note="Karantina "+target+" dicabut";else if(nb)W.note=nb+"/"+res.length+" peer menolak "+target+"; karantina";
+  yield S({title:nb?"Hasil audit: "+nb+"/"+res.length+" peer menolak "+target:"Hasil audit: "+res.length+"/"+res.length+" peer menerima "+target,html,msgs:[],
+    log:[[nb?"bad":"ok","Audit "+target+": "+nb+"/"+res.length+" peer menyatakan tidak valid"]].concat(first?first.errs.map(e=>["bad","  blok #"+e.i+" ["+e.k+"] "+e.d]):[])});
+}
+function* recoverGen(id,opts={}){
+  const n=nd(id);
+  if(!verifyChain(n.chain).length){yield S({title:"Tidak perlu pemulihan",html:"<p>Rantai "+id+" sudah lolos verifikasi penuh.</p>",msgs:[],log:[["info",id+" sudah valid"]]});return}
+  yield S({title:"Pemulihan "+id+" dimulai",html:"<p>Rantai rusak ditolak oleh jaringan, jadi "+id+" tidak boleh dipakai untuk membuat atau memvote blok baru. Pemulihan mengambil salinan valid dari peer dan memverifikasinya sendiri.</p><p class='stepno'>Asumsi: operator sudah mengamankan penyimpanan "+id+". Menyalin ulang data tidak mengusir penyerang yang masih punya akses.</p>",msgs:[],log:[["info","Pemulihan "+id+" dimulai"]]});
+  yield* syncGen(id,{tamperFirst:opts.tamperFirst});
+  yield* peerAuditGen(id,{recovering:true});
+  if(W.cmp&&W.cmp.node===id)W.cmp.after=blockView(id,W.cmp.idx);
+}
+function* tamperHashGen(id,idx){
+  const n=nd(id);
+  if(idx<1||idx>=n.chain.length){yield S({title:"Pilih blok",html:"<p>Pilih blok dengan nomor ≥ 1 yang ada di rantai "+id+".</p>",msgs:[],log:[["warn","blok tidak valid"]]});return}
+  W.watch=id;W.cmp={node:id,idx,before:blockView(id,idx)};
+  const old=n.chain[idx].hash;n.chain[idx].hash=sha256("hash-palsu-penyerang|"+idx);
+  W.cmp.during=blockView(id,idx);W.note="Hash blok #"+idx+" di "+id+" diubah";
+  yield S({title:"Serangan: hash blok #"+idx+" diubah di "+id,
+    html:"<p>Penyerang mengganti nilai hash tersimpan blok #"+idx+" pada penyimpanan "+id+". Ia tidak mengirim pesan apa pun.</p><table><tr><td>hash lama</td><td><code>"+short(old)+"…</code></td></tr><tr><td>hash baru</td><td><code>"+short(n.chain[idx].hash)+"…</code></td></tr></table>"+
+      "<p>Pesan jaringan akibat serangan: <b>0</b>. Node lain yang mencurigai "+id+": <b>0</b>. Hash head "+id+" tidak berubah, sehingga membandingkan head antar-node tidak menunjukkan apa-apa.</p>",
+    msgs:[],log:[["bad","SERANGAN: hash blok #"+idx+" di "+id+" "+short(old)+" → "+short(n.chain[idx].hash)],["info","  pesan jaringan: 0, peer yang tahu: 0"]]});
+}
+function* tamperTxGen(id,idx){
+  const n=nd(id);const b=n.chain[idx];
+  if(!b||idx<1||!b.txs.length){yield S({title:"Pilih blok",html:"<p>Pilih blok berisi transaksi.</p>",msgs:[],log:[["warn","blok tidak berisi transaksi"]]});return}
+  W.watch=id;W.cmp={node:id,idx,before:blockView(id,idx)};
+  const old=b.txs[0].amount;b.txs[0].amount=old+900;
+  W.cmp.during=blockView(id,idx);W.note="Data transaksi blok #"+idx+" di "+id+" diubah";
+  yield S({title:"Serangan: data transaksi blok #"+idx+" diubah di "+id,
+    html:"<p>Penyerang mengubah jumlah pada transaksi pertama dari <b>"+old+"</b> menjadi <b>"+b.txs[0].amount+"</b>. Hash blok tidak disentuh, jadi hash tersimpan masih sama dengan hash hitung ulang header.</p><p>Namun merkle root sudah tidak cocok dengan isi transaksi, dan tanda tangan pengirim tidak lagi sah. Pelanggaran ini akan terlihat pada verifikasi penuh.</p>",
+    msgs:[],log:[["bad","SERANGAN: jumlah tx blok #"+idx+" di "+id+" "+old+" → "+b.txs[0].amount]]});
+}
+function* rechainGen(id,idx){
+  const n=nd(id);const b=n.chain[idx];
+  if(!b||idx<1||!b.txs.length){yield S({title:"Pilih blok",html:"<p>Pilih blok berisi transaksi.</p>",msgs:[],log:[["warn","blok tidak berisi transaksi"]]});return}
+  W.watch=id;W.cmp={node:id,idx,before:blockView(id,idx)};
+  const t=b.txs[0];t.amount+=1;t.signature=sign("acc:"+t.sender,txBody(t));
+  for(let i=idx;i<n.chain.length;i++){const c=n.chain[i];c.prev=n.chain[i-1].hash;c.merkle=merkle(c.txs);c.hash=blockHash(c)}
+  W.cmp.during=blockView(id,idx);W.note="Serangan lanjut di "+id+": hash dihitung ulang";
+  yield S({title:"Serangan lanjut: semua hash dihitung ulang di "+id,
+    html:"<p>Penyerang yang kuat mengubah transaksi, menandatangani ulang dengan kunci pengirim yang dicuri, lalu menghitung ulang merkle root, hash, dan tautan prev_hash untuk blok #"+idx+" sampai akhir.</p><p>Akibatnya hash, tautan, merkle, dan transaksi semuanya konsisten. Hash chaining saja <b>tidak cukup</b>.</p><p>Yang tidak bisa dipalsukan penyerang adalah <b>commit certificate</b>: tanda tangan 7 validator atas hash lama. Jalankan Verifikasi penuh untuk melihat pelanggaran QC.</p>",
+    msgs:[],log:[["bad","SERANGAN LANJUT: "+id+" blok #"+idx+".. dihitung ulang"]]});
+}
+function* offlineGen(id,on){
+  nd(id).online=on;W.note=id+(on?" online kembali":" offline");
+  yield S({title:id+(on?" online kembali":" dimatikan"),html:on?"<p>"+id+" aktif lagi, tetapi rantainya masih tertinggal. Jalankan <b>Sinkronkan node</b> agar menyusul.</p>":"<p>"+id+" tidak lagi menerima atau mengirim pesan. Jaringan tetap berjalan selama masih ada "+Q+" node aktif.</p>",msgs:[],log:[["warn",id+(on?" online":" offline")]]});
+}
+function* introGen(t){
+  const T=INTRO[t];STAGE="Tahap "+t+" dari 7 · "+T.name;
+  yield S({stage:STAGE,title:T.title,html:T.html(),msgs:[],log:[["info","== "+STAGE+" =="]]});
+}
+const INTRO={
+ 1:{name:"Inisialisasi jaringan",title:"Sepuluh node dengan salinan yang sama",html:()=>"<p>Jaringan memiliki n = 10 node. PBFT bekerja bila n ≥ 3f + 1, sehingga f = 3 node Byzantine masih bisa ditoleransi. Kuorum 2f + 1 = <b>7</b> suara.</p><p>Semua node memulai dari blok genesis yang sama, hash <code>"+short(GENESIS.hash)+"</code>. Setiap node menyimpan <b>salinan rantainya sendiri</b>; tidak ada variabel bersama yang memberi tahu node tentang keadaan node lain.</p><p>Tekan <b>Langkah berikut</b> untuk melanjutkan.</p>"},
+ 2:{name:"Kondisi normal",title:"Transaksi, pembentukan blok, validasi, sinkronisasi",html:()=>"<p>Satu putaran PBFT terdiri atas tiga fase: <b>PRE-PREPARE</b> (primary mengusulkan blok), <b>PREPARE</b> (backup menyatakan menerima usulan yang sama), dan <b>COMMIT</b> (node yang prepared menyatakan siap mengikat blok).</p><p>Anda akan melihat dua transaksi tidak sah ditolak, lalu satu node (N9) offline dan menyusul kembali lewat sinkronisasi yang terverifikasi.</p>"},
+ 3:{name:"Simulasi serangan",title:"Hash blok #2 di N4 diubah diam-diam",html:()=>"<p>Penyerang memiliki akses ke penyimpanan N4 dan mengganti nilai hash tersimpan blok #2. Tidak ada pesan jaringan yang dikirim, jadi tidak ada node lain yang tahu.</p><p>Perhatikan setelahnya: jaringan tetap membuat blok baru dan N4 masih ikut memberi suara.</p>"},
+ 4:{name:"Deteksi manipulasi",title:"Ketidaksesuaian hash baru terlihat saat diverifikasi",html:()=>"<p>Deteksi memerlukan komunikasi dan validasi. Pertama N4 memeriksa dirinya sendiri, lalu sembilan peer meminta salinan rantai N4 dan memeriksanya masing-masing dari genesis.</p><p>Yang diperiksa: hash dihitung ulang, tautan prev_hash, merkle root, transaksi, dan commit certificate.</p>"},
+ 5:{name:"Mekanisme konsensus",title:"Sembilan node lain tetap mencapai kesepakatan",html:()=>"<p>Setelah audit, peer mengarantina N4. Suara N4 tidak dihitung, tetapi ambang tetap 7 dari 10. Sembilan node jujur sudah cukup untuk melewati kuorum.</p><p>Rantai yang sah ditentukan oleh verifikasi penuh dan commit certificate, bukan sekadar jumlah salinan.</p>"},
+ 6:{name:"Penolakan dan pemulihan",title:"Menolak data rusak, memulihkan N4",html:()=>"<p>N4 membuang bagian rantai yang rusak lalu mengunduh blok dari peer. Respons peer pertama sengaja dirusak saat transit; N4 harus menolaknya karena memverifikasi sendiri, lalu mencoba peer lain.</p><p>Setelah pulih, peer mengaudit ulang sebelum mencabut karantina.</p>"},
+ 7:{name:"Evaluasi hasil",title:"Perbandingan sebelum dan sesudah serangan",html:()=>{const e=W.eval.slice(-1)[0];return"<p>Ringkasan lengkap ada pada tabel <b>Evaluasi</b> di bawah halaman: status validitas setiap node, perubahan hash pada blok yang diserang, dan keputusan konsensus per tahap.</p><p>Pada akhir simulasi, "+(e?e.valid:"?")+" dari 10 node valid dan seluruh node memiliki head yang sama.</p><p>Coba sendiri: ubah hash pada node lain, matikan beberapa node, atau jadikan primary Byzantine di panel <b>Mainkan sendiri</b>.</p>"}}
+};
+
+/* ================= Pengendali ================= */
+let cur=null,tour=null,raf=0,autoTimer=null,speed=1;
+const SPEED_LAB=()=>speed+"×";
+function startAction(label,make,opts={}){
+  if(cur)return;
+  STAGE=opts.stage||"Aksi bebas";
+  cur={gen:make(),label,snap:opts.snap!==false};
+  advance();
+}
+function tourQueue(){
+  const rd=(o)=>["Buat blok",()=>roundGen(o)];
+  const q=[];
+  const add=(stage,label,make,snap)=>q.push({stage,label,make,snap});
+  add(1,"Inisialisasi",()=>introGen(1),true);
+  add(2,"Pengantar",()=>introGen(2),false);
+  add(2,"Blok 1 (dengan transaksi tidak sah)",()=>roundGen({invalid:true}),true);
+  add(2,"Blok 2",()=>roundGen({}),true);
+  add(2,"N9 offline",()=>offlineGen("N9",false),true);
+  add(2,"Blok 3 tanpa N9",()=>roundGen({}),true);
+  add(2,"N9 online",()=>offlineGen("N9",true),false);
+  add(2,"N9 sinkron",()=>syncGen("N9"),true);
+  add(3,"Pengantar",()=>introGen(3),false);
+  add(3,"Serangan hash N4",()=>{W.sel="N4";W.selBlk=2;return tamperHashGen("N4",2)},true);
+  add(3,"Blok 4 (serangan belum terdeteksi)",()=>roundGen({}),true);
+  add(4,"Pengantar",()=>introGen(4),false);
+  add(4,"Self-audit N4",()=>selfAuditGen("N4"),false);
+  add(4,"Audit oleh peer",()=>peerAuditGen("N4"),true);
+  add(5,"Pengantar",()=>introGen(5),false);
+  add(5,"Blok 5 (N4 dikarantina)",()=>roundGen({}),true);
+  add(6,"Pengantar",()=>introGen(6),false);
+  add(6,"Pemulihan N4",()=>recoverGen("N4",{tamperFirst:true}),true);
+  add(6,"Blok 6 (normal kembali)",()=>roundGen({}),true);
+  add(7,"Evaluasi",()=>introGen(7),false);
+  return q;
+}
+function startTour(){
+  stopAuto();W=newWorld();cur=null;
+  tour={queue:tourQueue(),stage:0,total:7};
+  clearView();renderAll();
+  snap("Awal: setelah inisialisasi");
+  startNextFromTour();
+}
+function startNextFromTour(){
+  if(!tour||!tour.queue.length)return false;
+  const it=tour.queue.shift();tour.stage=it.stage;
+  STAGE="Tahap "+it.stage+" dari 7 · "+INTRO[it.stage].name;
+  if(it.stage===7&&it.label==="Evaluasi"){setTimeout(()=>{try{$("#evalCard").scrollIntoView({behavior:REDUCED?"auto":"smooth",block:"start"})}catch(e){}},50)}
+  cur={gen:it.make(),label:it.label,snap:it.snap&&it.stage!==1};
+  return true;
+}
+function advance(){
+  if(!cur){
+    if(!(tour&&startNextFromTour())){
+      if(tour&&!tour.queue.length&&tour.stage===7){/* panduan selesai */}
+      startAction("Buat blok",()=>roundGen({invalid:$("#optBad").checked}));return;
+    }
+  }
+  for(let guard=0;guard<4;guard++){
+    const r=cur.gen.next();
+    if(r.done){
+      finishAction();
+      if(tour&&tour.queue.length&&startNextFromTour())continue;
+      renderAll();return;
+    }
+    present(r.value);renderAll();return;
+  }
+}
+function finishAction(){
+  const c=cur;cur=null;
+  if(c&&c.snap)snap(c.label);
+}
+function finishNow(){
+  if(!cur)return;let last=null;
+  for(;;){const r=cur.gen.next();if(r.done)break;last=r.value}
+  if(last)present(last,true);
+  finishAction();renderAll();
+}
+function snap(label){
+  const ver=verAll();
+  const valid=IDS.filter(i=>!ver[i].length).length,on=onlineIds().length,hmax=Math.max(...IDS.map(i=>nd(i).chain.length-1));
+  W.eval.push({label,valid,on,hmax,view:W.view,watchValid:!ver[W.watch].length,sus:distrustCount(W.watch),note:W.note||""});
+  W.note="";
+}
+function verAll(){const o={};IDS.forEach(i=>o[i]=verifyChain(nd(i).chain));return o}
+
+/* ================= Tampilan ================= */
+const POS={};IDS.forEach((id,i)=>{const a=(-90+i*36)*Math.PI/180;POS[id]={x:300+200*Math.cos(a),y:300+200*Math.sin(a),ux:Math.cos(a),uy:Math.sin(a)}});
+const SVGNS="http://www.w3.org/2000/svg";
+function clearView(){$("#dots").innerHTML="";$("#log").innerHTML="";$("#nStage").textContent="Siap";$("#nTitle").textContent="Memulai";$("#nBody").innerHTML="";$("#nStep").textContent=""}
+function present(st,instant){
+  $("#nStage").textContent=st.stage||STAGE||"Aksi bebas";
+  $("#nTitle").textContent=st.title;$("#nBody").innerHTML=st.html;
+  $("#nStep").textContent="Langkah ke-"+W.steps;
+  (st.log||[]).forEach(([lv,tx])=>addLog(lv,tx));
+  if(!instant)animate(st.msgs||[]);else $("#dots").innerHTML="";
+}
+function addLog(lv,tx){const d=document.createElement("div");d.className=lv;d.innerHTML='<span class="n">#'+W.steps+"</span> "+tx.replace(/</g,"&lt;");const L=$("#log");L.append(d);L.scrollTop=L.scrollHeight}
+function animate(msgs){
+  const g=$("#dots");g.innerHTML="";cancelAnimationFrame(raf);
+  if(!msgs.length||REDUCED)return;
+  const dur=Math.max(300,1000/speed);
+  const items=msgs.map(([a,b,k])=>{const c=document.createElementNS(SVGNS,"circle");c.setAttribute("r","4.5");c.setAttribute("class","dot k-"+k);c.setAttribute("cx",POS[a].x);c.setAttribute("cy",POS[a].y);g.append(c);return{c,a:POS[a],b:POS[b],d:Math.random()*0.25}});
+  const t0=performance.now();
+  const tick=now=>{
+    const raw=(now-t0)/dur;let alive=false;
+    items.forEach(it=>{const p=Math.max(0,Math.min(1,(raw-it.d)/0.75));if(p<1)alive=true;it.c.setAttribute("cx",it.a.x+(it.b.x-it.a.x)*p);it.c.setAttribute("cy",it.a.y+(it.b.y-it.a.y)*p)});
+    if(alive)raf=requestAnimationFrame(tick);else setTimeout(()=>{if(!cur||true)g.innerHTML=""},250);
+  };
+  raf=requestAnimationFrame(tick);
+}
+function nodeClass(id,ver,hmax){
+  const n=nd(id);
+  if(!n.online)return"off";
+  if(ver[id].length)return distrustCount(id)>0?"bad2":"bad1";
+  if(n.chain.length-1<hmax)return"lag";
+  return"ok";
+}
+function renderAll(){
+  const ver=verAll();
+  const hmax=Math.max(...IDS.filter(i=>nd(i).online&&!ver[i].length).map(i=>nd(i).chain.length-1),0);
+  // jaringan
+  $("#edges").innerHTML=IDS.map((id,i)=>{const a=POS[id],b=POS[IDS[(i+1)%N]];let s='<line class="edge" x1="'+a.x+'" y1="'+a.y+'" x2="'+b.x+'" y2="'+b.y+'"/>';if(i<5){const c=POS[IDS[i+5]];s+='<line class="edge" x1="'+a.x+'" y1="'+a.y+'" x2="'+c.x+'" y2="'+c.y+'"/>'}return s}).join("");
+  const pid=primaryOf(W.view);
+  $("#nodes").innerHTML=IDS.map(id=>{
+    const n=nd(id),p=POS[id],cl=nodeClass(id,ver,hmax),q=distrustCount(id)>=Q,sel=W.sel===id;
+    const lab=[];if(id===pid)lab.push("PRIMARY");
+    if(!n.online)lab.push("OFFLINE");else{
+      if(n.behavior==="silent")lab.push("DIAM");if(n.behavior==="wrong")lab.push("BYZANTINE");if(n.behavior==="equivocate")lab.push("BYZANTINE");
+      if(ver[id].length)lab.push(q?"KARANTINA":"RUSAK");else if(cl==="lag")lab.push("TERTINGGAL");
+    }
+    const lx=p.x+p.ux*58,ly=p.y+p.uy*58;
+    return '<g class="node st-'+cl+(q?" q":"")+'" data-id="'+id+'" tabindex="0" role="button" aria-label="'+id+', tinggi '+(n.chain.length-1)+', '+(ver[id].length?"tidak valid":"valid")+(n.online?"":", offline")+'">'+
+      (sel?'<circle class="selring" cx="'+p.x+'" cy="'+p.y+'" r="40"/>':"")+
+      (id===pid?'<circle class="pring" cx="'+p.x+'" cy="'+p.y+'" r="35"/>':"")+
+      '<circle class="body" cx="'+p.x+'" cy="'+p.y+'" r="30"/>'+
+      '<text class="nid" x="'+p.x+'" y="'+(p.y-1)+'">'+id+'</text><text class="nh" x="'+p.x+'" y="'+(p.y+15)+'">h'+(n.chain.length-1)+'</text>'+
+      '<text class="lab1" x="'+lx+'" y="'+(ly-2)+'">'+lab.join(" · ")+'</text>'+
+      '<text class="lab2" x="'+lx+'" y="'+(ly+13)+'">'+(n.tag||"")+'</text></g>';
+  }).join("");
+  // statistik
+  const c=W.cnt,tot=c.PP+c.P+c.C+c.VC+c.NV+c.AUD+c.SYNC;
+  const faulty=IDS.filter(i=>!nd(i).online||nd(i).behavior!=="honest");
+  $("#stats").innerHTML='<span>View <b>'+W.view+'</b> · primary <b>'+pid+'</b></span><span>Tinggi maks <b>'+Math.max(...IDS.map(i=>nd(i).chain.length-1))+'</b></span><span>Pesan <b>'+tot+'</b> (PP '+c.PP+' · P '+c.P+' · C '+c.C+' · VC '+(c.VC+c.NV)+' · audit/sync '+(c.AUD+c.SYNC)+')</span>';
+  const bn=$("#banner");
+  if(faulty.length>F){bn.className="banner on crit";bn.textContent=faulty.length+" node offline atau Byzantine, melebihi batas f = "+F+". Jaringan kehilangan liveness, dan jaminan keamanan PBFT tidak berlaku bila node Byzantine berkomplot."}
+  else if(faulty.length>0){bn.className="banner on";bn.textContent=faulty.length+" dari "+F+" node bermasalah yang masih ditoleransi: "+faulty.join(", ")+"."}
+  else bn.className="banner";
+  // panel aksi
+  const s=nd(W.sel);W.selBlk=Math.max(1,Math.min(W.selBlk,Math.max(1,s.chain.length-1)));
+  $("#selName").textContent=W.sel;$("#selBlk").textContent="#"+W.selBlk;
+  $("#selBeh").value=s.behavior;
+  $("#aOnline").textContent=s.online?"Matikan "+W.sel:"Hidupkan "+W.sel;
+  $("#aSync").textContent="Sinkronkan "+W.sel;
+  const busy=!!cur;
+  ["aRound","aOnline","aSync","aBeh","aHash","aTx","aRechain","aSelf","aPeer","aRecover"].forEach(i=>$("#"+i).disabled=busy);
+  $("#btnFinish").disabled=!busy;
+  $("#aHash").textContent="Ubah hash blok #"+W.selBlk;$("#aTx").textContent="Ubah data blok #"+W.selBlk;$("#aRechain").textContent="Hitung ulang hash dari #"+W.selBlk;
+  $("#btnNext").textContent=busy?"Langkah berikut ▶":(tour&&tour.queue.length?"Lanjut panduan ▶":"Kirim transaksi ▶");
+  // panduan
+  const ch=[];for(let i=1;i<=7;i++){const cls=tour?(tour.stage===i?"chip now":tour.stage>i||(tour.stage===7&&!tour.queue.length&&!cur)?"chip done":"chip"):"chip";ch.push('<span class="'+cls+'">'+i+". "+INTRO[i].name+"</span>")}
+  $("#tourChips").innerHTML=tour?ch.join(""):"";
+  renderChain(ver);renderTable(ver);renderEval();
+}
+function renderChain(ver){
+  const n=nd(W.sel),errs=ver[W.sel],byI={};
+  errs.forEach(e=>{(byI[e.i]=byI[e.i]||new Set()).add(e.k)});
+  $("#chTitle").textContent="Rantai di "+W.sel+" (tinggi "+(n.chain.length-1)+")";
+  $("#chSub").innerHTML=(n.online?"":"Node offline. ")+(errs.length?'<span class="tag bad">TIDAK VALID</span> '+errs.length+" pelanggaran":'<span class="tag ok">VALID</span> semua blok lolos verifikasi penuh')+" · klik kartu blok untuk memilihnya sebagai target serangan";
+  let h="";
+  n.chain.forEach((b,i)=>{
+    const ks=byI[i]||new Set(),bad=ks.size>0,calc=blockHash(b);
+    if(i>0){const lb=(byI[i]||new Set()).has("LINK");h+='<div class="lk'+(lb?" bad":"")+'" title="'+(lb?"tautan putus":"tautan prev_hash sesuai")+'">'+(lb?"✕":"←")+"</div>"}
+    const chips=bad?[...ks].map(k=>'<span class="tag bad" title="'+KIND_HELP[k]+'">'+k+"</span>").join(""):'<span class="tag ok">OK</span>';
+    const tx=b.txs.map(t=>"<li>"+t.sender+" → "+t.receiver+" "+t.amount+"</li>").join("")||"<li>(kosong)</li>";
+    h+='<div class="blk '+(bad?"bad":"ok")+(W.selBlk===i&&i>0?" sel":"")+'" data-blk="'+i+'" tabindex="0" role="button" aria-label="Blok '+i+'"><div class="bh"><b>Blok #'+i+'</b><span class="chips">'+chips+"</span></div><dl>"+
+      "<dt>prev</dt><dd>"+short(b.prev)+"</dd><dt>hash</dt><dd>"+short(b.hash)+(b.hash!==calc?'<br><span style="color:var(--bad)">hitung: '+short(calc)+"</span>":"")+"</dd><dt>merkle</dt><dd>"+short(b.merkle)+"</dd>"+(i>0?"<dt>oleh</dt><dd>"+b.proposer+"</dd>":"")+"</dl>"+
+      (i>0?'<ul class="tx">'+tx+'</ul><div class="qc">QC '+certCount(b)+"/"+N+"</div>":'<div class="qc">genesis</div>')+"</div>";
+  });
+  $("#chain").innerHTML=h;
+}
+function renderTable(ver){
+  const hs=IDS.map(i=>nd(i).chain.length-1),top=Math.max(...hs);
+  $("#tbody").innerHTML=IDS.map(id=>{
+    const n=nd(id),e=ver[id],sus=distrustCount(id);
+    const beh={honest:"Jujur",silent:"Diam",wrong:"Digest ngawur",equivocate:"Kirim dua blok"}[n.behavior];
+    const kinds=[...new Set(e.map(x=>"#"+x.i+" "+x.k))].join(", ")||"-";
+    return'<tr class="row'+(W.sel===id?" sel":"")+'" data-id="'+id+'"><td><b>'+id+"</b></td><td>"+beh+"</td><td>"+(n.online?"online":"offline")+"</td><td>"+(n.chain.length-1)+(n.chain.length-1<top&&n.online?" (tertinggal)":"")+"</td><td class='mono'>"+short(head(n).hash)+"</td><td>"+(e.length?'<span class="tag bad">TIDAK VALID</span>':'<span class="tag ok">VALID</span>')+"</td><td>"+kinds+"</td><td>"+sus+"/9</td></tr>";
+  }).join("");
+}
+function renderEval(){
+  $("#evW").textContent="Node dipantau ("+W.watch+")";
+  $("#evSub").textContent="Dipantau: "+W.watch+". Baris bertambah setiap aksi selesai.";
+  $("#evBody").innerHTML=W.eval.map(r=>"<tr><td>"+r.label+"</td><td>"+r.valid+"/10</td><td>"+r.on+"/10</td><td>"+r.hmax+"</td><td>"+r.view+"</td><td>"+(r.watchValid?'<span class="tag ok">VALID</span>':'<span class="tag bad">TIDAK VALID</span>')+"</td><td>"+r.sus+"/9</td><td class='wrap2'>"+(r.note||"-")+"</td></tr>").join("")||"<tr><td colspan='8'>Belum ada data.</td></tr>";
+  const c=W.cmp;
+  if(!c){$("#cmpBody").innerHTML='<tr><td colspan="6">Belum ada serangan. Ubah hash atau data satu blok untuk mengisi tabel ini.</td></tr>';return}
+  const row=(l,v)=>v?"<tr><td>"+l+" (blok #"+c.idx+" di "+c.node+")</td><td class='mono'>"+short(v.stored)+"</td><td class='mono'>"+short(v.recalc)+"</td><td>"+(v.merkleOk?"ya":'<span class="tag bad">tidak</span>')+"</td><td class='mono'>"+(v.nextPrev==="-"?"-":short(v.nextPrev))+"</td><td>"+(v.valid?'<span class="tag ok">LULUS</span>':'<span class="tag bad">GAGAL</span>')+"</td></tr>":"";
+  const live=blockView(c.node,c.idx);
+  $("#cmpBody").innerHTML=row("Sebelum serangan",c.before)+row("Saat diserang",c.during)+(c.after?row("Sesudah pulih",c.after):row("Keadaan sekarang",live));
+}
+
+/* ================= Event ================= */
+function setAuto(on){
+  $("#auto").checked=on;clearInterval(autoTimer);autoTimer=null;
+  if(on)autoTimer=setInterval(()=>{if(!cur&&!(tour&&tour.queue.length)){setAuto(false);return}advance()},Math.max(500,2000/speed));
+}
+const stopAuto=()=>setAuto(false);
+$("#btnTour").onclick=startTour;
+$("#btnNext").onclick=()=>advance();
+$("#btnFinish").onclick=finishNow;
+$("#btnReset").onclick=()=>{stopAuto();cur=null;tour=null;W=newWorld();STAGE="";clearView();$("#nStage").textContent="Siap";$("#nTitle").textContent="Tekan Mulai panduan atau Kirim transaksi";$("#nBody").innerHTML="<p>Kondisi awal dipulihkan: 10 node, hanya blok genesis.</p>";snap("Awal: setelah inisialisasi");renderAll()};
+$("#auto").onchange=e=>setAuto(e.target.checked);
+$("#speed").oninput=e=>{speed=+e.target.value;$("#speedLab").textContent=SPEED_LAB();if(autoTimer)setAuto(true)};
+$("#aRound").onclick=()=>startAction("Buat blok",()=>roundGen({invalid:$("#optBad").checked}));
+$("#aOnline").onclick=()=>{const id=W.sel,on=!nd(id).online;startAction((on?"Hidupkan ":"Matikan ")+id,()=>offlineGen(id,on))};
+$("#aSync").onclick=()=>{const id=W.sel;startAction("Sinkronkan "+id,()=>syncGen(id))};
+$("#aBeh").onclick=()=>{const id=W.sel,b=$("#selBeh").value;nd(id).behavior=b;addLog(b==="honest"?"ok":"warn",id+" perilaku: "+$("#selBeh option:checked").textContent);W.note=id+": "+$("#selBeh option:checked").textContent;snap("Perilaku "+id+" diubah");renderAll()};
+$("#aHash").onclick=()=>{const id=W.sel,i=W.selBlk;startAction("Serangan hash #"+i,()=>tamperHashGen(id,i))};
+$("#aTx").onclick=()=>{const id=W.sel,i=W.selBlk;startAction("Serangan data #"+i,()=>tamperTxGen(id,i))};
+$("#aRechain").onclick=()=>{const id=W.sel,i=W.selBlk;startAction("Serangan lanjut #"+i,()=>rechainGen(id,i))};
+$("#aSelf").onclick=()=>{const id=W.sel;startAction("Verifikasi penuh "+id,()=>selfAuditGen(id),{snap:false})};
+$("#aPeer").onclick=()=>{const id=W.sel;startAction("Audit peer "+id,()=>peerAuditGen(id))};
+$("#aRecover").onclick=()=>{const id=W.sel;startAction("Pemulihan "+id,()=>recoverGen(id,{tamperFirst:$("#optTamper").checked}))};
+function pick(e){
+  const nEl=e.target.closest(".node"),rEl=e.target.closest("tr.row"),bEl=e.target.closest(".blk");
+  if(nEl){W.sel=nEl.dataset.id;renderAll()}else if(rEl){W.sel=rEl.dataset.id;renderAll()}
+  else if(bEl&&+bEl.dataset.blk>0){W.selBlk=+bEl.dataset.blk;renderAll()}
+}
+document.addEventListener("click",pick);
+document.addEventListener("keydown",e=>{if((e.key==="Enter"||e.key===" ")&&e.target.matches(".node,.blk")){e.preventDefault();pick(e)}});
+
+W=newWorld();snap("Awal: setelah inisialisasi");renderAll();
+</script>
+</body>
+</html>
